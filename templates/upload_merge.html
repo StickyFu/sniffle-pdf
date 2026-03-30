@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>File Upload Tool</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 min-h-screen flex items-center justify-center p-6">
+<div class="max-w-xl w-full mx-auto bg-white p-6 rounded-xl shadow space-y-6">
+
+    <h2 class="text-xl font-bold text-gray-800">File Upload Tool</h2>
+
+    <!-- Mode Toggle -->
+    <div class="flex rounded-lg overflow-hidden border border-indigo-200 w-full">
+        <button type="button" id="btnMerge"
+                class="flex-1 py-2 text-sm font-medium transition-colors bg-indigo-600 text-white">
+            📄 Upload &amp; Merge to PDF
+        </button>
+        <button type="button" id="btnIndividual"
+                class="flex-1 py-2 text-sm font-medium transition-colors bg-white text-indigo-600">
+            🗂️ Upload Without Merging
+        </button>
+    </div>
+
+    <!-- Mode description -->
+    <p id="modeDesc" class="text-sm text-gray-500 -mt-2">
+        All files will be merged into a single PDF named after the first file.
+    </p>
+
+    <form method="post" enctype="multipart/form-data" id="mergeForm" class="space-y-4">
+        {% csrf_token %}
+        <input type="hidden" name="mode" id="modeInput" value="merge">
+        <input type="file" id="imageInput" name="images" multiple
+               accept="image/jpeg,image/jpg,application/pdf,image/*"
+               class="hidden">
+
+        <!-- Drop zone -->
+        <div id="dropZone"
+             class="border-2 border-dashed border-indigo-300 rounded-lg p-6 text-center cursor-pointer hover:border-indigo-500 hover:bg-indigo-50 transition-colors">
+            <div class="text-3xl mb-2">☁️</div>
+            <p class="text-gray-500 font-medium">Click to select files or drag &amp; drop</p>
+            <p class="text-xs text-gray-400 mt-1">JPEG, PDF, or any image file</p>
+        </div>
+
+        <!-- Preview grid -->
+        <div id="previewGrid" class="space-y-2 hidden"></div>
+
+        <!-- File count -->
+        <p id="fileCount" class="text-xs text-gray-400 hidden"></p>
+
+        <!-- Errors -->
+        {% if error %}
+        <p class="text-sm text-red-500">{{ error }}</p>
+        {% endif %}
+        <p id="noFilesMsg" class="text-sm text-red-500 hidden">Please add at least one file.</p>
+
+        <!-- Submit -->
+        <button type="submit" id="submitBtn"
+                class="w-full bg-indigo-600 text-white px-4 py-2.5 rounded-lg hover:bg-indigo-700 transition-colors font-medium">
+            Merge to PDF
+        </button>
+    </form>
+</div>
+
+<script>
+    const input         = document.getElementById('imageInput');
+    const dropZone      = document.getElementById('dropZone');
+    const previewGrid   = document.getElementById('previewGrid');
+    const noFilesMsg    = document.getElementById('noFilesMsg');
+    const fileCount     = document.getElementById('fileCount');
+    const form          = document.getElementById('mergeForm');
+    const modeInput     = document.getElementById('modeInput');
+    const submitBtn     = document.getElementById('submitBtn');
+    const modeDesc      = document.getElementById('modeDesc');
+    const btnMerge      = document.getElementById('btnMerge');
+    const btnIndividual = document.getElementById('btnIndividual');
+
+    let fileList    = [];
+    let currentMode = 'merge';
+
+    // ── Mode toggle ──────────────────────────────────────────────────────
+    function setMode(mode) {
+        currentMode   = mode;
+        modeInput.value = mode;
+
+        if (mode === 'merge') {
+            btnMerge.className      = 'flex-1 py-2 text-sm font-medium transition-colors bg-indigo-600 text-white';
+            btnIndividual.className = 'flex-1 py-2 text-sm font-medium transition-colors bg-white text-indigo-600';
+            submitBtn.textContent   = 'Merge to PDF';
+            modeDesc.textContent    = 'All files will be merged into a single PDF named after the first file.';
+        } else {
+            btnIndividual.className = 'flex-1 py-2 text-sm font-medium transition-colors bg-indigo-600 text-white';
+            btnMerge.className      = 'flex-1 py-2 text-sm font-medium transition-colors bg-white text-indigo-600';
+            submitBtn.textContent   = 'Convert & Download ZIP';
+            modeDesc.textContent    = 'Each file will be converted to its own PDF and bundled into a ZIP archive.';
+        }
+    }
+
+    btnMerge.addEventListener('click', () => setMode('merge'));
+    btnIndividual.addEventListener('click', () => setMode('individual'));
+
+    // ── Drop zone ────────────────────────────────────────────────────────
+    dropZone.addEventListener('click', () => input.click());
+
+    dropZone.addEventListener('dragover', e => {
+        e.preventDefault();
+        dropZone.classList.add('border-indigo-500', 'bg-indigo-50');
+    });
+    dropZone.addEventListener('dragleave', () => {
+        dropZone.classList.remove('border-indigo-500', 'bg-indigo-50');
+    });
+    dropZone.addEventListener('drop', e => {
+        e.preventDefault();
+        dropZone.classList.remove('border-indigo-500', 'bg-indigo-50');
+        addFiles([...e.dataTransfer.files]);
+    });
+
+    input.addEventListener('change', () => {
+        addFiles([...input.files]);
+        input.value = '';
+    });
+
+    // ── File management ──────────────────────────────────────────────────
+    function addFiles(newFiles) {
+        fileList.push(...newFiles);
+        renderPreviews();
+    }
+
+    function removeFile(index) {
+        fileList.splice(index, 1);
+        renderPreviews();
+    }
+
+    function getFileIcon(file) {
+        if (file.type === 'application/pdf')  return '📄';
+        if (file.type.startsWith('image/'))   return '🖼️';
+        return '📎';
+    }
+
+    function formatSize(bytes) {
+        if (bytes < 1024)         return bytes + ' B';
+        if (bytes < 1024 * 1024)  return (bytes / 1024).toFixed(1) + ' KB';
+        return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+
+    function renderPreviews() {
+        previewGrid.innerHTML = '';
+
+        if (fileList.length === 0) {
+            previewGrid.classList.add('hidden');
+            fileCount.classList.add('hidden');
+            return;
+        }
+
+        previewGrid.classList.remove('hidden');
+        fileCount.classList.remove('hidden');
+        fileCount.textContent = `${fileList.length} file${fileList.length !== 1 ? 's' : ''} selected`;
+
+        fileList.forEach((file, i) => {
+            const isImage = file.type.startsWith('image/');
+            const row = document.createElement('div');
+            row.className = 'flex items-center gap-3 bg-gray-50 rounded-lg p-2 border border-gray-100';
+
+            // Thumbnail or icon
+            const thumb = document.createElement('div');
+            thumb.className = 'w-10 h-10 rounded flex-shrink-0 flex items-center justify-center overflow-hidden bg-white border border-gray-200';
+
+            if (isImage) {
+                const img = document.createElement('img');
+                img.src = URL.createObjectURL(file);
+                img.className = 'w-full h-full object-cover';
+                thumb.appendChild(img);
+            } else {
+                thumb.textContent = getFileIcon(file);
+                thumb.classList.add('text-xl');
+            }
+
+            // File info + badge
+            const info = document.createElement('div');
+            info.className = 'flex-1 min-w-0';
+            info.innerHTML = `
+                <p class="text-sm font-medium text-gray-700 truncate">${file.name}</p>
+                <p class="text-xs text-gray-400">${formatSize(file.size)}
+                    <span class="ml-1 text-indigo-400">→ ${file.name.toLowerCase().endsWith('.pdf') ? 'kept as PDF' : 'converts to PDF'}</span>
+                </p>
+            `;
+
+            // Remove button
+            const removeBtn = document.createElement('button');
+            removeBtn.type = 'button';
+            removeBtn.className = 'text-gray-400 hover:text-red-500 transition-colors text-lg px-1 flex-shrink-0';
+            removeBtn.textContent = '×';
+            removeBtn.addEventListener('click', () => removeFile(i));
+
+            row.appendChild(thumb);
+            row.appendChild(info);
+            row.appendChild(removeBtn);
+            previewGrid.appendChild(row);
+        });
+    }
+
+    // ── Submit ────────────────────────────────────────────────────────────
+    form.addEventListener('submit', e => {
+        if (fileList.length === 0) {
+            e.preventDefault();
+            noFilesMsg.classList.remove('hidden');
+            return;
+        }
+        noFilesMsg.classList.add('hidden');
+
+        const dt = new DataTransfer();
+        fileList.forEach(f => dt.items.add(f));
+        input.files = dt.files;
+    });
+</script>
+</body>
+</html>
